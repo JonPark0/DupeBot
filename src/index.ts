@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { AnthropicBackend, OpenAiBackend, type LlmBackend } from './semantic/backends.ts';
 import { Client, Events, GatewayIntentBits, MessageFlags, Partials } from 'discord.js';
 import { Bot } from './bot.ts';
 import { commandBodies } from './commands/definitions.ts';
@@ -43,11 +44,18 @@ for (let attempt = 1; ; attempt++) {
 }
 logger.info('[db] schema ready');
 
+function makeBackend(): LlmBackend | null {
+  const { llm } = config;
+  if (llm.missing) return null;
+  if (llm.provider === 'anthropic') {
+    return new AnthropicBackend(new Anthropic({ apiKey: llm.apiKey, timeout: config.llmTimeoutMs, maxRetries: 1 }), llm.model);
+  }
+  return new OpenAiBackend({ baseUrl: llm.baseUrl, apiKey: llm.apiKey, model: llm.model, timeoutMs: config.llmTimeoutMs });
+}
+
 const judge = new SemanticJudge({
-  client: config.anthropicApiKey
-    ? new Anthropic({ apiKey: config.anthropicApiKey, timeout: config.llmTimeoutMs, maxRetries: 1 })
-    : null,
-  model: config.anthropicModel,
+  backend: makeBackend(),
+  disabledReason: config.llm.missing,
   usage: store,
   dailyBudgetUsd: config.llmDailyBudgetUsd,
   priceInputPerMTok: config.llmPriceInputPerMTok,

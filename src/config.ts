@@ -42,6 +42,50 @@ function mode(name: string, fallback: ResponseMode): ResponseMode {
   return value as ResponseMode;
 }
 
+const BAZE_BASE_URL = 'https://factchat-cloud.mindlogic.ai/v1/gateway';
+
+export type LlmProvider = 'anthropic' | 'openai' | 'baze';
+
+/**
+ * Which LLM answers the "same story?" question:
+ *   anthropic  Anthropic API with ANTHROPIC_API_KEY
+ *   baze       the Baze gateway (OpenAI-compatible) with BAZE_API_KEY; its Claude Haiku costs the same
+ *   openai     any OpenAI-compatible endpoint: OPENAI_BASE_URL (default api.openai.com) + OPENAI_API_KEY
+ * Default: the first of anthropic / baze / openai whose key is set. LLM_MODEL picks the model.
+ */
+function llmConfig() {
+  const anthropicKey = optional('ANTHROPIC_API_KEY', '');
+  const bazeKey = optional('BAZE_API_KEY', '');
+  const openaiKey = optional('OPENAI_API_KEY', '');
+  const fallback = anthropicKey ? 'anthropic' : bazeKey ? 'baze' : openaiKey ? 'openai' : 'none';
+  const provider = optional('LLM_PROVIDER', fallback).toLowerCase();
+  if (!['anthropic', 'openai', 'baze', 'none'].includes(provider)) {
+    console.error(`[config] LLM_PROVIDER must be anthropic, baze, openai or none (got "${provider}")`);
+    process.exit(1);
+  }
+  const model = optional('LLM_MODEL', optional('ANTHROPIC_MODEL', provider === 'openai' ? '' : 'claude-haiku-5-5'));
+  if (provider === 'anthropic') {
+    return { provider, apiKey: anthropicKey, baseUrl: '', model, missing: anthropicKey ? '' : 'ANTHROPIC_API_KEY not set' } as const;
+  }
+  if (provider === 'baze') {
+    return {
+      provider,
+      apiKey: bazeKey,
+      baseUrl: optional('BAZE_BASE_URL', BAZE_BASE_URL),
+      model,
+      missing: bazeKey ? '' : 'BAZE_API_KEY not set',
+    } as const;
+  }
+  if (provider === 'openai') {
+    const baseUrl = optional('OPENAI_BASE_URL', 'https://api.openai.com/v1');
+    // a local server (Ollama, vLLM, LM Studio) may need no key; api.openai.com always does
+    const needsKey = baseUrl.includes('api.openai.com');
+    const missing = !model ? 'LLM_MODEL not set' : needsKey && !openaiKey ? 'OPENAI_API_KEY not set' : '';
+    return { provider, apiKey: openaiKey, baseUrl, model, missing } as const;
+  }
+  return { provider: 'none', apiKey: '', baseUrl: '', model: '', missing: 'no LLM API key set' } as const;
+}
+
 export const config = {
   discordToken: required('DISCORD_TOKEN'),
   discordClientId: required('DISCORD_CLIENT_ID'),
@@ -68,9 +112,8 @@ export const config = {
     sameAuthorMinutes: number('DEFAULT_SAME_AUTHOR_MINUTES', 10),
   },
 
-  // Claude semantic matching (optional; no key = disabled, everything else keeps working)
-  anthropicApiKey: optional('ANTHROPIC_API_KEY', ''),
-  anthropicModel: optional('ANTHROPIC_MODEL', 'claude-haiku-5-5'),
+  // LLM semantic matching (optional; no key = disabled, everything else keeps working). See llm.ts.
+  llm: llmConfig(),
   llmTimeoutMs: number('LLM_TIMEOUT_MS', 10000),
   llmDailyBudgetUsd: number('LLM_DAILY_BUDGET_USD', 0.5),
   llmPriceInputPerMTok: number('LLM_PRICE_INPUT_PER_MTOK', 0.1),
