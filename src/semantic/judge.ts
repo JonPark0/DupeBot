@@ -1,21 +1,19 @@
-import Anthropic from '@anthropic-ai/sdk';
 import { logger } from '../logger.ts';
+import { AnthropicBackend, LlmError, type AnthropicClient, type LlmBackend, type LlmReply } from './backends.ts';
 import type { UsageStore } from '../store/types.ts';
 
-// Claude-based "same story?" judgement for links that didn't match exactly. Strictly optional:
+// LLM-based "same story?" judgement (Claude, or any OpenAI-compatible model; see backends.ts) for links that didn't match exactly. Strictly optional:
 // every failure (no key, auth error, rate limit, outage, refusal, malformed answer, budget spent)
 // makes judge() return null, and the caller simply doesn't flag the message. Exact matching never
 // depends on this module.
 
 export const AUTH_COOLDOWN_MS = 30 * 60 * 1000;
 export const TRANSIENT_COOLDOWN_MS = 60 * 1000;
+/** No credit left will not fix itself in minutes; retry a few times a day. */
+export const CREDIT_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 
-/** The part of the SDK client this module uses, so tests can pass a fake. */
-export interface LlmClient {
-  messages: {
-    create(params: Anthropic.MessageCreateParamsNonStreaming): Promise<Anthropic.Message>;
-  };
-}
+/** The Anthropic SDK surface (kept under this name for callers that pass a client directly). */
+export type LlmClient = AnthropicClient;
 
 export interface LinkSummary {
   host?: string;
@@ -31,8 +29,13 @@ export interface Verdict {
 export type LlmState = 'on' | 'disabled' | 'cooldown' | 'budget' | 'failed';
 
 export interface JudgeOptions {
-  client: LlmClient | null;
-  model: string;
+  /** the provider to ask; null = feature off */
+  backend?: LlmBackend | null;
+  /** shorthand for an Anthropic backend with `model` */
+  client?: LlmClient | null;
+  model?: string;
+  /** why the feature is off when there is no backend (for the log and /status) */
+  disabledReason?: string;
   usage: UsageStore;
   /** 0 = no daily limit */
   dailyBudgetUsd: number;
@@ -82,7 +85,7 @@ export function parseVerdict(text: string, candidateCount: number): { index: num
 }
 
 export class SemanticJudge {
-  client: LlmClient | null;
+  backend: LlmBackend | null;
   model: string;
   usage: UsageStore;
   dailyBudgetUsd: number;
@@ -98,15 +101,15 @@ export class SemanticJudge {
   todayCalls = 0;
 
   constructor(options: JudgeOptions) {
-    this.client = options.client;
-    this.model = options.model;
+    this.backend = options.backend ?? (options.client ? new AnthropicBackend(options.client, options.model ?? '') : null);
+    this.model = this.backend?.model ?? options.model ?? '';
     this.usage = options.usage;
     this.dailyBudgetUsd = options.dailyBudgetUsd;
     this.priceInputPerMTok = options.priceInputPerMTok;
     this.priceOutputPerMTok = options.priceOutputPerMTok;
     this.now = options.now ?? Date.now;
-    this.state = this.client ? 'on' : 'disabled';
-    this.reason = this.client ? '' : 'ANTHROPIC_API_KEY not set';
+    this.state = this.backend ? 'on' : 'disabled';
+    this.reason = this.backend ? '' : (options.disabledReason ?? 'no LLM API key set');
   }
 
   /** Current state for /status (cooldown and budget states expire on their own). */
@@ -141,12 +144,8 @@ export class SemanticJudge {
     }
   }
 
-  async recordUsage(message: Anthropic.Message): Promise<void> {
-    const inputTokens =
-      message.usage.input_tokens +
-      (message.usage.cache_creation_input_tokens ?? 0) +
-      (message.usage.cache_read_input_tokens ?? 0);
-    const outputTokens = message.usage.output_tokens;
+  async recordUsage(reply: LlmReply): Promise<void> {
+    const { inputTokens, outputTokens } = reply;
     const usd = (inputTokens * this.priceInputPerMTok + outputTokens * this.priceOutputPerMTok) / 1_000_000;
     this.todayUsd += usd;
     this.todayCalls += 1;
@@ -157,22 +156,32 @@ export class SemanticJudge {
     }
   }
 
-  /** React to an API error: pause, or switch off for good when the model or key is unusable. */
+  /** React to an API error: pause, or switch off for good when the model or endpoint is unusable. */
   onError(err: unknown): void {
-    if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) {
-      this.pause(AUTH_COOLDOWN_MS, `auth error ${err.status}`);
-      logger.error(`[llm] Claude rejected the key (${err.status}), semantic matching paused for 30 min. Check ANTHROPIC_API_KEY.`);
-    } else if (err instanceof Anthropic.NotFoundError || (err instanceof Anthropic.APIError && err.status === 410)) {
-      this.state = 'failed';
-      this.reason = `model ${this.model} unavailable (${err.status})`;
-      logger.error(`[llm] model ${this.model} returned ${err.status}, semantic matching is off. Set ANTHROPIC_MODEL to a current model and restart.`);
-    } else if (err instanceof Anthropic.BadRequestError) {
-      this.pause(AUTH_COOLDOWN_MS, `bad request: ${err.message.slice(0, 200)}`);
-      logger.error(`[llm] request rejected (400): ${err.message.slice(0, 300)}, semantic matching paused for 30 min`);
-    } else {
-      const status = err instanceof Anthropic.APIError ? (err.status ?? 'network') : 'error';
-      this.pause(TRANSIENT_COOLDOWN_MS, `transient ${status}`);
-      logger.warn(`[llm] Claude call failed (${status}: ${(err as Error).message?.slice(0, 200)}), semantic matching paused for 60 s`);
+    const error = err instanceof LlmError ? err : new LlmError('transient', null, (err as Error)?.message ?? String(err));
+    const where = `${this.backend?.label ?? 'llm'} ${this.model}`;
+    const detail = error.message.slice(0, 300);
+    switch (error.kind) {
+      case 'auth':
+        this.pause(AUTH_COOLDOWN_MS, `auth error ${error.status ?? ''}`.trim());
+        logger.error(`[llm] ${where} rejected the key (${error.status}), semantic matching paused for 30 min. Check the API key.`);
+        break;
+      case 'gone':
+        this.state = 'failed';
+        this.reason = `model or endpoint unavailable (${error.status})`;
+        logger.error(`[llm] ${where} returned ${error.status} (${detail}), semantic matching is off. Fix LLM_MODEL / the base URL and restart.`);
+        break;
+      case 'credit':
+        this.pause(CREDIT_COOLDOWN_MS, '크레딧 또는 사용 한도 부족');
+        logger.error(`[llm] ${where}: no credit or quota left (${detail}), semantic matching paused for 6 h. Top up the account or switch LLM_PROVIDER.`);
+        break;
+      case 'bad-request':
+        this.pause(AUTH_COOLDOWN_MS, `bad request: ${detail.slice(0, 200)}`);
+        logger.error(`[llm] ${where} rejected the request (${error.status}): ${detail}, semantic matching paused for 30 min`);
+        break;
+      default:
+        this.pause(TRANSIENT_COOLDOWN_MS, `transient ${error.status ?? 'network'}`);
+        logger.warn(`[llm] ${where} call failed (${error.status ?? 'network'}: ${detail.slice(0, 200)}), semantic matching paused for 60 s`);
     }
   }
 
@@ -187,20 +196,14 @@ export class SemanticJudge {
    * (or pauses it) with a clear log line instead of failing quietly on every message.
    */
   async probe(): Promise<void> {
-    if (!this.client) {
-      logger.info('[llm] ANTHROPIC_API_KEY not set, semantic matching disabled (exact matching unaffected)');
+    if (!this.backend) {
+      logger.info(`[llm] ${this.reason}, semantic matching disabled (exact matching unaffected)`);
       return;
     }
     try {
-      const message = await this.client.messages.create({
-        model: this.model,
-        max_tokens: 16,
-        thinking: { type: 'disabled' },
-        output_config: { effort: 'low' },
-        messages: [{ role: 'user', content: 'Reply with OK.' }],
-      });
-      await this.recordUsage(message);
-      logger.info(`[llm] Claude ${this.model} reachable, semantic matching on`);
+      const reply = await this.backend.ask({ user: 'Reply with OK.', maxTokens: 16 });
+      await this.recordUsage(reply);
+      logger.info(`[llm] ${this.backend.label} ${this.model} reachable, semantic matching on`);
     } catch (err) {
       this.onError(err);
     }
@@ -208,7 +211,7 @@ export class SemanticJudge {
 
   /** Ask whether `subject` is the same content as one of `candidates`. Null = no usable answer. */
   async judge(subject: LinkSummary, candidates: LinkSummary[]): Promise<Verdict | null> {
-    if (!this.client || candidates.length === 0 || !this.isAvailable()) return null;
+    if (!this.backend || candidates.length === 0 || !this.isAvailable()) return null;
     await this.loadUsage();
     if (this.budgetSpent()) {
       logger.debug(`[llm] daily budget $${this.dailyBudgetUsd} spent, skipping`);
@@ -222,28 +225,25 @@ export class SemanticJudge {
       earlier_posts: candidates.map((candidate, index) => ({ index, ...candidate })),
     });
 
-    let message: Anthropic.Message;
+    let reply: LlmReply;
     try {
-      message = await this.client.messages.create({
-        model: this.model,
-        max_tokens: 200,
-        thinking: { type: 'disabled' },
-        output_config: { effort: 'low', format: { type: 'json_schema', schema: OUTPUT_SCHEMA } },
+      reply = await this.backend.ask({
         system: SYSTEM_PROMPT,
-        messages: [{ role: 'user', content: `<posts>\n${payload}\n</posts>` }],
+        user: `<posts>\n${payload}\n</posts>`,
+        maxTokens: 200,
+        schema: OUTPUT_SCHEMA as unknown as Record<string, unknown>,
       });
     } catch (err) {
       this.onError(err);
       return null;
     }
-    await this.recordUsage(message);
+    await this.recordUsage(reply);
 
-    if (message.stop_reason !== 'end_turn' && message.stop_reason !== 'stop_sequence') {
-      logger.warn(`[llm] unusable answer (stop_reason=${message.stop_reason}), not flagging`);
+    if (!reply.finished) {
+      logger.warn(`[llm] unusable answer (stop=${reply.stopReason}), not flagging`);
       return null;
     }
-    const text = message.content.find((block) => block.type === 'text');
-    const verdict = text && text.type === 'text' ? parseVerdict(text.text, candidates.length) : null;
+    const verdict = reply.text ? parseVerdict(reply.text, candidates.length) : null;
     if (!verdict) {
       logger.warn('[llm] answer did not match the schema, not flagging');
       return null;

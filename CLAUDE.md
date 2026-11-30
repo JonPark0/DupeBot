@@ -5,8 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Repository Overview
 
 DupeBot is a Discord bot that spots reposted links and images in a server, reacts with an emoji
-and forwards (or links) the original post right below. Optional Claude (Haiku) check for the same
-story posted under a different URL. Self-hosted with Docker Compose on an arm64 home server.
+and forwards (or links) the original post right below. Optional LLM check (Anthropic, the Baze
+gateway or any OpenAI-compatible API) for the same story posted under a different URL. Self-hosted with Docker Compose on an arm64 home server.
 
 **Stack:** TypeScript 7, Node.js 26, discord.js v14, PostgreSQL 18 (own container, `pg_trgm`), sharp,
 `@anthropic-ai/sdk`.
@@ -20,7 +20,8 @@ story posted under a different URL. Self-hosted with Docker Compose on an arm64 
 - [src/dupe/decide.ts](src/dupe/decide.ts): forward / reply / react, including the private-channel rule
 - [src/dupe/respond.ts](src/dupe/respond.ts): the Discord side of a response
 - [src/dupe/relay.ts](src/dupe/relay.ts): which bot posts count (link-fixer relay bots) and as whom
-- [src/semantic/judge.ts](src/semantic/judge.ts): Claude call with cooldowns, daily budget, startup probe; every failure returns null
+- [src/semantic/judge.ts](src/semantic/judge.ts): the "same story?" call with cooldowns, daily budget, startup probe; every failure returns null
+- [src/semantic/backends.ts](src/semantic/backends.ts): LLM providers (Anthropic SDK, OpenAI-compatible fetch) and how their errors map to cooldowns
 - [src/store/](src/store/): `Store` interface and `PgStore`; tests use `test/memory-store.ts`
 - [database/init.sql](database/init.sql): schema, applied by the bot on every start (idempotent)
 
@@ -46,7 +47,7 @@ docker compose exec postgres psql -U dupebot -d dupebot
 
 ## Invariants
 
-- Exact matching never depends on the Claude API. `SemanticJudge.judge()` returns null on any failure.
+- Exact matching never depends on the LLM API. `SemanticJudge.judge()` returns null on any failure.
 - Only fingerprints are stored (hashes, IDs, timestamps, link preview title/description); no message text, no images.
 - Never forward or link an original the repost's audience can't see (`chooseAction`).
 - Backfill indexes without reacting.

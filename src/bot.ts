@@ -297,7 +297,7 @@ export class Bot {
       `반응 방식: \`${settings.mode}\``,
       `사진 유사도 기준 (dHash): ${settings.hammingThreshold}`,
       `같은 작성자 재게시 무시: ${settings.sameAuthorMinutes ? `${settings.sameAuthorMinutes}분` : '사용 안 함'}`,
-      `Claude 의미 기반 판정: ${settings.semanticEnabled ? '켜짐' : '꺼짐'}`,
+      `AI 의미 기반 판정: ${settings.semanticEnabled ? '켜짐' : '꺼짐'}`,
       `감시 채널: ${settings.includeChannels.length ? channels(settings.includeChannels) : '전체'}`,
       `제외 채널: ${channels(settings.excludeChannels)}`,
       `링크 변환 봇(relay): ${settings.relayBots.length ? settings.relayBots.map((id) => `<@${id}>`).join(' ') : '없음'}`,
@@ -456,8 +456,12 @@ export class Bot {
       .setTitle('중복 감지 상태')
       .addFields(
         { name: 'DB', value: dbOk ? '정상' : '연결 안 됨', inline: true },
-        { name: 'Claude', value: `${llmText}${llm.reason && llm.state !== 'on' ? `\n${llm.reason}` : ''}`, inline: true },
-        { name: '오늘 Claude 사용량', value: `${llm.todayCalls}회 · $${llm.todayUsd.toFixed(4)}`, inline: true },
+        {
+          name: `AI 판정${this.judge.backend ? ` (${this.judge.backend.label}, ${this.judge.model})` : ''}`,
+          value: `${llmText}${llm.reason && llm.state !== 'on' ? `\n${llm.reason}` : ''}`,
+          inline: true,
+        },
+        { name: '오늘 AI 사용량', value: `${llm.todayCalls}회 · $${llm.todayUsd.toFixed(4)}`, inline: true },
         {
           name: '색인',
           value: counts ? `링크 ${counts.urls}개 · 이미지 ${counts.images}개 · 동영상 ${counts.files}개` : '-',
@@ -501,7 +505,7 @@ export class Bot {
       }
     }
 
-    // an exact match is about this content: don't flag it again. A Claude match was only a guess
+    // an exact match is about this content: don't flag it again. An AI match was only a guess
     // about two different links, so nothing is allowlisted for it.
     let allowlisted = 0;
     if (responses.some((response) => response.kind === 'exact')) {
