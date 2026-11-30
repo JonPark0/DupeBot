@@ -37,7 +37,7 @@ const dupe = new SlashCommandBuilder()
       .setName('config')
       .setDescription('설정 보기/변경 (옵션 없이 실행하면 현재 설정을 보여줍니다)')
       .addStringOption((o) => o.setName('emoji').setDescription('중복 게시물에 달 이모지'))
-      .addStringOption((o) => o.setName('semantic_emoji').setDescription('비슷한 내용(Claude 판정)에 달 이모지'))
+      .addStringOption((o) => o.setName('semantic_emoji').setDescription('비슷한 내용(AI 판정)에 달 이모지'))
       .addStringOption((o) =>
         o
           .setName('mode')
@@ -64,7 +64,7 @@ const dupe = new SlashCommandBuilder()
           .setMinValue(0)
           .setMaxValue(1440),
       )
-      .addBooleanOption((o) => o.setName('semantic').setDescription('Claude로 비슷한 기사 판정 사용'))
+      .addBooleanOption((o) => o.setName('semantic').setDescription('AI로 비슷한 기사 판정 사용'))
       .addStringOption((o) =>
         o.setName('sticker').setDescription('sticker 모드에서 보낼 이 서버의 스티커 이름 또는 ID (none = 해제)'),
       )
@@ -120,7 +120,7 @@ const dupe = new SlashCommandBuilder()
 
 const status = new SlashCommandBuilder()
   .setName('status')
-  .setDescription('중복 감지 상태 (DB, Claude, 오늘 사용량)')
+  .setDescription('중복 감지 상태 (DB, AI 판정, 오늘 사용량)')
   .setContexts(InteractionContextType.Guild);
 
 const notDuplicate = new ContextMenuCommandBuilder()
