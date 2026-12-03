@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import pg from 'pg';
 import { fromSigned64, toSigned64 } from '../detect/image.ts';
 import type {
@@ -16,7 +16,9 @@ import type {
 // BIGINT (int8) as JS bigint instead of string
 pg.types.setTypeParser(20, (value) => BigInt(value));
 
-const SCHEMA_URL = new URL('../../database/init.sql', import.meta.url);
+// db/migrations/NNN_*.sql, applied once each in filename order (DB 규칙 v1, docker_dev_conventions)
+const MIGRATIONS_URL = new URL('../../db/migrations/', import.meta.url);
+const MIGRATE_LOCK = "hashtext(current_database() || ':migrate')";
 
 interface HitRow {
   guild_id: string;
@@ -52,10 +54,44 @@ export class PgStore implements Store {
     this.defaults = defaults;
   }
 
-  /** Apply database/init.sql (idempotent). */
-  async migrate(): Promise<void> {
-    const sql = await readFile(SCHEMA_URL, 'utf8');
-    await this.pool.query(sql);
+  /**
+   * Apply pending db/migrations/*.sql, each in its own transaction, recorded in
+   * schema_migrations. Forward-only; an advisory lock serialises concurrent starts.
+   * Returns the files applied in this run.
+   */
+  async migrate(): Promise<string[]> {
+    const client = await this.pool.connect();
+    const appliedNow: string[] = [];
+    try {
+      await client.query(`SELECT pg_advisory_lock(${MIGRATE_LOCK})`);
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+          filename   TEXT PRIMARY KEY,
+          applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )`);
+      const done = new Set(
+        (await client.query<{ filename: string }>('SELECT filename FROM schema_migrations')).rows.map((r) => r.filename),
+      );
+      const files = (await readdir(MIGRATIONS_URL)).filter((f) => f.endsWith('.sql')).sort();
+      for (const file of files) {
+        if (done.has(file)) continue;
+        const sql = await readFile(new URL(file, MIGRATIONS_URL), 'utf8');
+        await client.query('BEGIN');
+        try {
+          await client.query(sql);
+          await client.query('INSERT INTO schema_migrations (filename) VALUES ($1)', [file]);
+          await client.query('COMMIT');
+        } catch (err) {
+          await client.query('ROLLBACK');
+          throw new Error(`migration ${file} failed: ${(err as Error).message}`, { cause: err });
+        }
+        appliedNow.push(file);
+      }
+    } finally {
+      await client.query(`SELECT pg_advisory_unlock(${MIGRATE_LOCK})`).catch(() => {});
+      client.release();
+    }
+    return appliedNow;
   }
 
   async close(): Promise<void> {

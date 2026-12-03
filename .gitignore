@@ -3,3 +3,5 @@ dist/
 .env
 *.log
 npm-debug.log*
+# DB and other server state (bind mounts, DB 규칙 v1)
+data/

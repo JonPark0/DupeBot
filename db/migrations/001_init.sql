@@ -1,4 +1,5 @@
--- DupeBot schema. The bot applies this file on every start; every statement is idempotent.
+-- DupeBot schema (first migration). Every statement is idempotent so this file also passes on
+-- databases created before migrations existed (DB 규칙 v1, docker_dev_conventions).
 -- Only fingerprints are stored: hashes, Discord IDs and timestamps, plus the embed title and
 -- description of links (for semantic matching). No message text, no image files.
 
@@ -21,9 +22,6 @@ ALTER TABLE guild_settings ADD COLUMN IF NOT EXISTS relay_bots TEXT[] NOT NULL D
 -- Sticker mode (added later): the server sticker to reply with, and whether to react as well.
 ALTER TABLE guild_settings ADD COLUMN IF NOT EXISTS sticker_id TEXT;
 ALTER TABLE guild_settings ADD COLUMN IF NOT EXISTS sticker_react BOOLEAN NOT NULL DEFAULT FALSE;
--- Video attachments (kind 'file', added later): matched by the sha256 of their bytes.
-ALTER TABLE fingerprints DROP CONSTRAINT IF EXISTS fingerprints_kind_check;
-ALTER TABLE fingerprints ADD CONSTRAINT fingerprints_kind_check CHECK (kind IN ('url', 'image', 'file'));
 ALTER TABLE guild_settings DROP CONSTRAINT IF EXISTS guild_settings_mode_check;
 ALTER TABLE guild_settings ADD CONSTRAINT guild_settings_mode_check CHECK (mode IN ('forward', 'reply', 'react', 'sticker'));
 
@@ -41,6 +39,10 @@ CREATE TABLE IF NOT EXISTS fingerprints (
   posted_at   TIMESTAMPTZ NOT NULL,
   UNIQUE (message_id, kind, key)
 );
+-- Video attachments (kind 'file', added later): matched by the sha256 of their bytes.
+-- After CREATE TABLE so a brand-new database doesn't fail here.
+ALTER TABLE fingerprints DROP CONSTRAINT IF EXISTS fingerprints_kind_check;
+ALTER TABLE fingerprints ADD CONSTRAINT fingerprints_kind_check CHECK (kind IN ('url', 'image', 'file'));
 CREATE INDEX IF NOT EXISTS fingerprints_lookup ON fingerprints (guild_id, kind, key, posted_at);
 CREATE INDEX IF NOT EXISTS fingerprints_recent ON fingerprints (guild_id, kind, posted_at);
 CREATE INDEX IF NOT EXISTS fingerprints_message ON fingerprints (message_id);

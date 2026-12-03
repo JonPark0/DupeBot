@@ -36,7 +36,8 @@ const store = new PgStore(config.databaseUrl, {
 // Postgres may still be starting when the bot does; retry instead of crash-looping.
 for (let attempt = 1; ; attempt++) {
   try {
-    await store.migrate();
+    const applied = await store.migrate();
+    logger.info(applied.length ? `[db] applied ${applied.join(', ')}` : '[db] no pending migrations');
     break;
   } catch (err) {
     if (attempt >= 10) {

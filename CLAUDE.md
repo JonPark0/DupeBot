@@ -23,7 +23,7 @@ gateway or any OpenAI-compatible API) for the same story posted under a differen
 - [src/semantic/judge.ts](src/semantic/judge.ts): the "same story?" call with cooldowns, daily budget, startup probe; every failure returns null
 - [src/semantic/backends.ts](src/semantic/backends.ts): LLM providers (Anthropic SDK, OpenAI-compatible fetch) and how their errors map to cooldowns
 - [src/store/](src/store/): `Store` interface and `PgStore`; tests use `test/memory-store.ts`
-- [database/init.sql](database/init.sql): schema, applied by the bot on every start (idempotent)
+- [db/migrations/](db/migrations/): schema as forward-only `NNN_*.sql`, applied by the bot on start and recorded in `schema_migrations` (`PgStore.migrate`)
 
 ## Commands
 
@@ -34,8 +34,17 @@ npm test                 # no DB / Discord / network needed
 npm run build            # dist/ (what the image runs: node dist/index.js)
 docker compose up -d --build
 docker compose logs -f dupe-bot
-docker compose exec postgres psql -U dupebot -d dupebot
+docker compose exec db psql -U dupebot -d dupebot
 ```
+
+## Shared rules
+
+- DB: follows [docker_dev_conventions / DB 규칙 v1](https://github.com/JonPark0/docker_dev_conventions/blob/main/docs/database.md).
+  Exceptions: the migration runner lives in `PgStore.migrate` (same behaviour as the reference `migrate.mjs`);
+  postgres runs with reduced `shared_buffers`/`max_connections` for the arm64 server.
+- Check that document before changing the compose `db` service, `.env` variables, migrations or backups.
+- New schema changes: add `db/migrations/NNN_name.sql`; never edit a merged migration.
+- Backups are not in this repo: the server's `~/site-backup/backup.sh` (`sites.conf` line `dupebot|dupebot-db|`) sends daily dumps to R2.
 
 ## Source rules (Node runs src/*.ts directly in dev)
 

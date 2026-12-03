@@ -18,7 +18,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
-COPY database ./database
+COPY db ./db
 COPY package.json ./
 USER node
 CMD ["node", "dist/index.js"]
