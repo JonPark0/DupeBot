@@ -1,0 +1,36 @@
+version: 2
+
+# Monthly version updates, grouped so routine bumps arrive as one PR per ecosystem.
+# Security updates arrive on their own as soon as an advisory is published.
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+      timezone: Asia/Seoul
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+      timezone: Asia/Seoul
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+      timezone: Asia/Seoul
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    # Node majors must stay in step with package.json engines and @types/node; bump by hand.
+    ignore:
+      - dependency-name: node
+        update-types: [version-update:semver-major]
