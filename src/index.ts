@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { writeFileSync } from 'node:fs';
 import { AnthropicBackend, OpenAiBackend, type LlmBackend } from './semantic/backends.ts';
 import { Client, Events, GatewayIntentBits, MessageFlags, Partials } from 'discord.js';
 import { Bot } from './bot.ts';
@@ -13,6 +14,10 @@ import { SemanticJudge } from './semantic/judge.ts';
 import { PgStore } from './store/pg.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+// Docker healthcheck: touched every 30 s while the gateway connection is ready; the compose
+// healthcheck fails when it is older than 2 minutes (see docker-compose.yml).
+const HEARTBEAT_FILE = '/tmp/dupebot-alive';
+const HEARTBEAT_MS = 30_000;
 
 const store = new PgStore(config.databaseUrl, {
   emoji: config.defaults.emoji,
@@ -118,6 +123,15 @@ client.once(Events.ClientReady, async (ready) => {
   logger.info(`[discord] slash commands registered in ${synced}/${ready.guilds.cache.size} guild(s)`);
   await judge.probe();
 });
+
+setInterval(() => {
+  if (!client.isReady()) return;
+  try {
+    writeFileSync(HEARTBEAT_FILE, String(Date.now()));
+  } catch (err) {
+    logger.warn('[health] could not write heartbeat:', err);
+  }
+}, HEARTBEAT_MS).unref();
 
 client.on(Events.GuildCreate, async (guild) => {
   try {
