@@ -1,0 +1,7 @@
+# Local development only: publish the DB on localhost for `npm run dev`.
+#   docker compose -f docker-compose.yml -f compose.dev.yml up -d db
+# then DATABASE_URL=postgres://dupebot:<password>@localhost:5432/dupebot in .env.
+services:
+  db:
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"

@@ -14,10 +14,10 @@ services:
     env_file: .env
     environment:
       # POSTGRES_PASSWORD goes into a URL here: use letters, digits, - and _ only
-      DATABASE_URL: postgres://${POSTGRES_USER:-dupebot}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-dupebot}
+      DATABASE_URL: postgres://${POSTGRES_USER:-dupebot}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@dupebot-db:5432/${POSTGRES_DB:-dupebot}
       NODE_OPTIONS: --max-old-space-size=192
     depends_on:
-      postgres:
+      db:
         condition: service_healthy
     # Healthy while the Discord gateway is connected: the bot touches this file every 30 s.
     healthcheck:
@@ -32,10 +32,11 @@ services:
         limits:
           memory: 320M
 
-  postgres:
-    # Same image as the other bots, but its own container and volume (nothing is shared).
+  db:
+    # DB 규칙 v1 (JonPark0/docker_dev_conventions docs/database.md): service `db`,
+    # container `<project>-db`, data bind-mounted under ./data/db. Nothing is shared with other bots.
     image: postgres:18-alpine
-    container_name: dupebot-postgres
+    container_name: dupebot-db
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-dupebot}
@@ -47,10 +48,10 @@ services:
     volumes:
       # postgres:18+ keeps data in /var/lib/postgresql/<major>/docker and refuses to start
       # if anything is mounted at the old /var/lib/postgresql/data path.
-      - dupebot-postgres:/var/lib/postgresql
-    # The schema is applied by the bot on every start (database/init.sql, idempotent).
-    expose:
-      - "5432"
+      # A host folder, not a named volume: `docker system prune --volumes` / `down -v` can't remove it.
+      - ./data/db:/var/lib/postgresql
+    # No ports: the bot reaches it over the compose network. For `npm run dev`, see compose.dev.yml.
+    # Schema: db/migrations/*.sql, applied by the bot on start (recorded in schema_migrations).
     deploy:
       resources:
         limits:
@@ -60,6 +61,4 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-
-volumes:
-  dupebot-postgres:
+      start_period: 30s

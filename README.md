@@ -48,8 +48,10 @@ docker compose logs -f dupe-bot
 ```
 
 - 이미지는 GitHub Actions가 빌드해 `ghcr.io/jonpark0/dupebot`에 올립니다. 로컬 빌드: `docker compose up -d --build`
-- DB는 이 compose의 전용 `postgres:18-alpine` 컨테이너(`dupebot-postgres`)를 씁니다. 다른 봇의 DB와 공유하지 않습니다.
-- 스키마(`database/init.sql`)는 봇이 시작할 때마다 적용합니다(모두 `IF NOT EXISTS`). 백업 설정은 없습니다.
+- DB는 이 compose의 전용 `postgres:18-alpine` 컨테이너(`dupebot-db`)를 쓰고, 데이터는 `./data/db`에 저장합니다. 다른 봇의 DB와 공유하지 않습니다.
+- 스키마는 `db/migrations/NNN_*.sql`이며 봇이 시작할 때 아직 적용되지 않은 파일만 적용합니다(`schema_migrations`에 기록).
+- 백업은 저장소가 아니라 서버의 공통 백업(`~/site-backup/backup.sh`, R2)이 맡습니다.
+- 구성 규칙: [docker_dev_conventions / DB 규칙 v1](https://github.com/JonPark0/docker_dev_conventions/blob/main/docs/database.md)
 
 ## 명령어
 
@@ -188,9 +190,9 @@ npm install
 npm run typecheck   # TypeScript 7
 npm test            # DB·Discord·네트워크 없이 실행 (가짜 저장소·가짜 LLM 응답)
 npm run build       # dist/ 로 컴파일 (Docker 이미지가 실행하는 것)
-npm run dev         # src/index.ts 직접 실행 (Postgres 필요, .env 자동 로드)
+npm run dev         # src/index.ts 직접 실행 (Postgres 필요: compose.dev.yml로 db를 localhost에 띄움, .env 자동 로드)
 ```
 
 - 테스트 범위: URL 정규화, dHash·해밍 거리, 링크·이미지 수집 규칙, 매칭(같은 작성자·허용 목록·수정 이벤트),
   전달/답장/반응 결정(비공개 채널 보호), AI 장애 처리(키 없음·인증 오류·크레딧 부족·429·404/410·거절·잘못된 JSON·예산, Anthropic과 OpenAI 호환 모두)
-- 데이터 확인: `docker compose exec postgres psql -U dupebot -d dupebot -c "SELECT kind, count(*) FROM fingerprints GROUP BY kind;"`
+- 데이터 확인: `docker compose exec db psql -U dupebot -d dupebot -c "SELECT kind, count(*) FROM fingerprints GROUP BY kind;"`
