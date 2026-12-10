@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ── Stage 1: install dependencies and compile TypeScript ──
-# sharp ships prebuilt libvips for linux/arm64 (glibc), so no build toolchain is needed.
+# sharp ships prebuilt libvips for linux/amd64 and linux/arm64 (glibc), so no build toolchain is needed.
 FROM node:26-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
