@@ -70,7 +70,7 @@ docker compose logs -f dupe-bot
 
 1. 메시지가 올라오면 링크와 사진을 지문(해시)으로 만들어 저장합니다.
    Discord가 링크 미리보기(embed)를 나중에 붙이면 수정 이벤트에서 다시 확인합니다.
-2. 같은 서버에 더 오래된 같은 지문이 있으면 반응합니다. 확인 순서: 같은 링크 → 같은 동영상 파일 → 같은 사진 파일 → 비슷한 사진(dHash)
+2. 같은 서버에 더 오래된 같은 지문이 있으면 반응합니다. 확인 순서: 같은 링크 → 같은 동영상 파일 → 같은 사진 파일 → 비슷한 사진(dHash. 기준 안의 사진 중 가장 가까운 사진을 원본으로 봄)
 3. 반응 방식 (`mode`):
    - `forward` (기본): 이모지 + 원본 메시지를 바로 아래에 전달
    - `reply`: 이모지 + "이전에 올라온 게시물이에요: 링크 (작성자, 시각)" 답장 (알림 없음)
@@ -159,7 +159,7 @@ Anthropic Console에서 이 봇 전용 키를 만들고 workspace 지출 한도�
 | `DEFAULT_EMOJI` | `🔁` | 중복 이모지 (서버별로 `/dupe config`에서 변경) |
 | `DEFAULT_SEMANTIC_EMOJI` | `🤔` | 비슷한 기사 이모지 |
 | `DEFAULT_MODE` | `forward` | `forward` / `reply` / `react` / `sticker` (스티커는 서버별로 `/dupe config sticker:`로 지정) |
-| `DEFAULT_HAMMING_THRESHOLD` | `6` | 같은 사진으로 볼 dHash 차이 (64비트 중) |
+| `DEFAULT_HAMMING_THRESHOLD` | `4` | 같은 사진으로 볼 dHash 차이 (64비트 중). 밝기 변화가 적은 그림(어두운 캡처, 흰 배경 짤 등)은 서버 설정과 관계없이 2까지만 같은 사진으로 봄 |
 | `DEFAULT_SAME_AUTHOR_MINUTES` | `10` | 같은 작성자 재게시 무시 시간 (0 = 항상 감지) |
 | `RETENTION_DAYS` | `365` | 지문 보존 기간 (0이면 삭제하지 않음). `/dupe backfill`도 이보다 오래된 메시지에서 멈춤 |
 | `RELAY_GRACE_MS` | `4000` | 링크 변환 봇이 등록된 서버에서 회원 글에 답하기 전 기다리는 시간 |

@@ -60,18 +60,50 @@ test('allowlisted content is never flagged', async () => {
   assert.equal((await post(detector, ref('m2', 'bob', 60), msg('https://example.com/meme'))).match, null);
 });
 
+// a photo-like hash: half its bits set
+const PHOTO = 0xf0f0_f0f0_f0f0_f0f0n;
+
 test('images: same file, then a similar picture (dHash within the threshold)', async () => {
-  const a: ImageHash = { sha256: 'aaa', dhash: 0b1010n, width: 100, height: 100 };
+  const a: ImageHash = { sha256: 'aaa', dhash: PHOTO, width: 100, height: 100 };
   const sameFile: ImageHash = { ...a };
-  const similar: ImageHash = { sha256: 'bbb', dhash: 0b1010n ^ 0b111n, width: 80, height: 80 }; // 3 bits off
-  const unrelated: ImageHash = { sha256: 'ccc', dhash: 0xffff_ffffn, width: 80, height: 80 };
+  const similar: ImageHash = { sha256: 'bbb', dhash: PHOTO ^ 0b111n, width: 80, height: 80 }; // 3 bits off
+  const unrelated: ImageHash = { sha256: 'ccc', dhash: ~PHOTO & 0xffff_ffff_ffff_ffffn, width: 80, height: 80 };
   const { detector } = setup({ 'u/a': a, 'u/a2': sameFile, 'u/sim': similar, 'u/other': unrelated });
   const image = (url: string) => msg('', { attachments: [{ url, contentType: 'image/png', size: 1000 }] });
 
   assert.equal((await post(detector, ref('m1', 'alice', 0), image('u/a'))).match, null);
   assert.equal((await post(detector, ref('m2', 'bob', 60), image('u/a2'))).match?.reason, 'image');
-  assert.equal((await post(detector, ref('m3', 'bob', 61), image('u/sim'))).match?.reason, 'similar-image');
+  const sim = (await post(detector, ref('m3', 'bob', 61), image('u/sim'))).match;
+  assert.equal(sim?.reason, 'similar-image');
+  assert.equal(sim?.hit.distance, 3);
   assert.equal((await post(detector, ref('m4', 'bob', 62), image('u/other'))).match, null);
+});
+
+test('similar pictures: the closest earlier picture is the original, not just the oldest one within the threshold', async () => {
+  const { detector } = setup({
+    'u/old': { sha256: 'old', dhash: PHOTO ^ 0b1111n, width: 100, height: 100 }, // 4 bits from the repost
+    'u/real': { sha256: 'real', dhash: PHOTO ^ 0b1n, width: 100, height: 100 }, // 1 bit from the repost
+    'u/repost': { sha256: 'repost', dhash: PHOTO, width: 100, height: 100 },
+  });
+  const image = (url: string) => msg('', { attachments: [{ url, contentType: 'image/png', size: 1000 }] });
+  await post(detector, ref('m1', 'alice', 0), image('u/old'));
+  await post(detector, ref('m2', 'carol', 600), image('u/real'));
+  const match = (await post(detector, ref('m3', 'bob', 700), image('u/repost'))).match;
+  assert.equal(match?.hit.messageId, 'm2');
+  assert.equal(match?.hit.distance, 1);
+});
+
+test('low-detail pictures (lopsided dHash) only match when nearly identical', async () => {
+  const flat = 0b11_1111n; // 6 bits set: a mostly flat picture
+  const { detector } = setup({
+    'u/flat': { sha256: 'f1', dhash: flat, width: 100, height: 100 },
+    'u/flat3': { sha256: 'f2', dhash: flat ^ 0b111_0000_0000n, width: 100, height: 100 }, // 3 bits off
+    'u/flat2': { sha256: 'f3', dhash: flat ^ 0b11n, width: 100, height: 100 }, // 2 bits off
+  });
+  const image = (url: string) => msg('', { attachments: [{ url, contentType: 'image/png', size: 1000 }] });
+  await post(detector, ref('m1', 'alice', 0), image('u/flat'));
+  assert.equal((await post(detector, ref('m2', 'bob', 60), image('u/flat3'))).match, null);
+  assert.equal((await post(detector, ref('m3', 'carol', 120), image('u/flat2'))).match?.hit.messageId, 'm1');
 });
 
 test('an edit or a late embed only reports what is new, and triggers the semantic check once the title arrives', async () => {

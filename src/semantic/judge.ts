@@ -209,13 +209,22 @@ export class SemanticJudge {
     }
   }
 
-  /** Ask whether `subject` is the same content as one of `candidates`. Null = no usable answer. */
+  /** Ask whether `subject` is the same content as one of `candidates`. Null = no match or no usable answer. */
   async judge(subject: LinkSummary, candidates: LinkSummary[]): Promise<Verdict | null> {
-    if (!this.backend || candidates.length === 0 || !this.isAvailable()) return null;
+    return (await this.ask(subject, candidates)).verdict;
+  }
+
+  /**
+   * Like judge(), but tells "the model saw no match" (answered: true, verdict null) apart from
+   * "no usable answer" (answered: false: off, budget, API error, refusal, malformed output).
+   */
+  async ask(subject: LinkSummary, candidates: LinkSummary[]): Promise<{ answered: boolean; verdict: Verdict | null }> {
+    const none = { answered: false, verdict: null };
+    if (!this.backend || candidates.length === 0 || !this.isAvailable()) return none;
     await this.loadUsage();
     if (this.budgetSpent()) {
       logger.debug(`[llm] daily budget $${this.dailyBudgetUsd} spent, skipping`);
-      return null;
+      return none;
     }
     if (this.state === 'cooldown') this.state = 'on';
 
@@ -235,20 +244,20 @@ export class SemanticJudge {
       });
     } catch (err) {
       this.onError(err);
-      return null;
+      return none;
     }
     await this.recordUsage(reply);
 
     if (!reply.finished) {
       logger.warn(`[llm] unusable answer (stop=${reply.stopReason}), not flagging`);
-      return null;
+      return none;
     }
     const verdict = reply.text ? parseVerdict(reply.text, candidates.length) : null;
     if (!verdict) {
       logger.warn('[llm] answer did not match the schema, not flagging');
-      return null;
+      return none;
     }
-    if (verdict.index === null) return null;
-    return { index: verdict.index, confidence: verdict.confidence };
+    if (verdict.index === null) return { answered: true, verdict: null };
+    return { answered: true, verdict: { index: verdict.index, confidence: verdict.confidence } };
   }
 }

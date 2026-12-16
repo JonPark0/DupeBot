@@ -77,8 +77,8 @@ export class MemoryStore implements Store {
     );
   }
   async findSimilarImage(ref: MessageRef, dhash: bigint, maxDistance: number) {
-    return this.oldest(
-      this.rows.filter(
+    const near = this.rows
+      .filter(
         (r) =>
           r.guildId === ref.guildId &&
           r.kind === 'image' &&
@@ -86,8 +86,11 @@ export class MemoryStore implements Store {
           r.messageId !== ref.messageId &&
           r.postedAt <= ref.postedAt &&
           hamming(r.dhash, dhash) <= maxDistance,
-      ),
-    );
+      )
+      .map((r) => ({ row: r, distance: hamming(r.dhash!, dhash) }))
+      .sort((a, b) => a.distance - b.distance || a.row.postedAt.getTime() - b.row.postedAt.getTime())[0];
+    if (!near) return null;
+    return { ...this.oldest([near.row])!, distance: near.distance };
   }
   async semanticCandidates() {
     return this.candidates;
