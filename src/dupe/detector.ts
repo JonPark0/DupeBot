@@ -6,7 +6,7 @@ import {
   type LinkItem,
   type MessageLike,
 } from '../detect/collect.ts';
-import type { ImageHash } from '../detect/image.ts';
+import { similarityThreshold, type ImageHash } from '../detect/image.ts';
 import type { Fingerprint, GuildSettings, IndexedHit, MessageRef, Store } from '../store/types.ts';
 
 // Fingerprints a message, stores it, and looks for an earlier post with the same link or image.
@@ -129,7 +129,8 @@ export class Detector {
 
   /**
    * The earliest matching post for the given fingerprints, checked in order of certainty:
-   * same link, same video file, same image file, same picture (dHash). Allowlisted fingerprints and the author's
+   * same link, same video file, same image file, same picture (dHash; the closest one, with a tighter limit
+   * for low-detail pictures). Allowlisted fingerprints and the author's
    * own recent reposts are skipped.
    */
   async findMatch(ref: MessageRef, items: Fingerprint[], settings: GuildSettings): Promise<ExactMatch | null> {
@@ -155,7 +156,7 @@ export class Detector {
     }
     for (const item of images) {
       if (item.dhash === null) continue;
-      const hit = accept(await store.findSimilarImage(ref, item.dhash, settings.hammingThreshold));
+      const hit = accept(await store.findSimilarImage(ref, item.dhash, similarityThreshold(item.dhash, settings.hammingThreshold)));
       if (hit) return { reason: 'similar-image', hit };
     }
     return null;

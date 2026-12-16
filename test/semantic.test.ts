@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type Anthropic from '@anthropic-ai/sdk';
-import { findSemanticMatch } from '../src/dupe/semantic.ts';
+import { describeOutcome, findSemanticMatch, type SemanticOutcome } from '../src/dupe/semantic.ts';
 import { SemanticJudge, type LlmClient } from '../src/semantic/judge.ts';
 import { DEFAULT_SETTINGS, MemoryStore } from './memory-store.ts';
 
@@ -56,4 +56,27 @@ test('no candidates, semantic off, or an allowlisted link: Claude is not called'
   assert.equal(await findSemanticMatch(allowed.store, allowed.judge, ref, link, DEFAULT_SETTINGS, options), null);
 
   assert.equal(off.calls() + empty.calls() + allowed.calls(), 0);
+});
+
+test('every decision is reported for the log, with IDs and numbers only', async () => {
+  const outcomeFor = async (answer: string, candidates?: []) => {
+    const { store, judge } = judgeAnswering(answer);
+    if (candidates) store.candidates = candidates;
+    let outcome: SemanticOutcome | null = null;
+    await findSemanticMatch(store, judge, ref, link, DEFAULT_SETTINGS, options, (o) => (outcome = o));
+    return outcome as SemanticOutcome | null;
+  };
+  assert.deepEqual(await outcomeFor('{"match_index": 0, "confidence": 0.9}'), {
+    result: 'match', candidates: 1, bestSimilarity: 0.4, confidence: 0.9, candidateId: 'old',
+  });
+  assert.deepEqual(await outcomeFor('{"match_index": 0, "confidence": 0.6}'), {
+    result: 'low-confidence', candidates: 1, bestSimilarity: 0.4, confidence: 0.6, candidateId: 'old',
+  });
+  assert.deepEqual(await outcomeFor('{"match_index": null, "confidence": 0.1}'), { result: 'no-match', candidates: 1, bestSimilarity: 0.4 });
+  assert.deepEqual(await outcomeFor('not json'), { result: 'no-answer', candidates: 1, bestSimilarity: 0.4 });
+  assert.deepEqual(await outcomeFor('{"match_index": 0, "confidence": 0.9}', []), { result: 'no-candidates' });
+
+  const line = describeOutcome('new', { result: 'low-confidence', candidates: 1, bestSimilarity: 0.4, confidence: 0.6, candidateId: 'old' }, 0.85);
+  assert.equal(line, '[semantic] new: 1 candidate(s), best similarity 0.40, closest old at confidence 0.60 < 0.85, not flagged');
+  assert.ok(!line.includes(link.title!), 'page text stays out of the log');
 });

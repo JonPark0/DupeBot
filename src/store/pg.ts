@@ -28,6 +28,7 @@ interface HitRow {
   posted_at: Date;
   kind: FingerprintKind;
   key: string;
+  distance?: number;
 }
 
 function toHit(row: HitRow): IndexedHit {
@@ -39,6 +40,7 @@ function toHit(row: HitRow): IndexedHit {
     postedAt: row.posted_at,
     kind: row.kind,
     key: row.key,
+    ...(row.distance === undefined ? {} : { distance: Number(row.distance) }),
   };
 }
 
@@ -217,10 +219,13 @@ export class PgStore implements Store {
 
   async findSimilarImage(ref: MessageRef, dhash: bigint, maxDistance: number): Promise<IndexedHit | null> {
     const { rows } = await this.pool.query(
-      `SELECT ${HIT_COLUMNS} FROM fingerprints
-       WHERE guild_id = $1 AND kind = 'image' AND dhash IS NOT NULL AND message_id <> $2 AND posted_at <= $3
-         AND bit_count((dhash # $4::bigint)::bit(64)) <= $5
-       ORDER BY posted_at ASC LIMIT 1`,
+      // the closest picture first (an older, merely similar one must not win over the real original), then the oldest
+      `SELECT * FROM (
+         SELECT ${HIT_COLUMNS}, bit_count((dhash # $4::bigint)::bit(64))::int AS distance FROM fingerprints
+         WHERE guild_id = $1 AND kind = 'image' AND dhash IS NOT NULL AND message_id <> $2 AND posted_at <= $3
+       ) near
+       WHERE distance <= $5
+       ORDER BY distance ASC, posted_at ASC LIMIT 1`,
       [ref.guildId, ref.messageId, ref.postedAt, toSigned64(dhash).toString(), maxDistance],
     );
     return rows[0] ? toHit(rows[0]) : null;

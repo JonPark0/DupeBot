@@ -55,7 +55,7 @@ const dupe = new SlashCommandBuilder()
           ),
       )
       .addIntegerOption((o) =>
-        o.setName('threshold').setDescription('같은 사진으로 볼 dHash 차이 (0~20, 기본 6)').setMinValue(0).setMaxValue(20),
+        o.setName('threshold').setDescription('같은 사진으로 볼 dHash 차이 (0~20, 기본 4)').setMinValue(0).setMaxValue(20),
       )
       .addIntegerOption((o) =>
         o

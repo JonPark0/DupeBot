@@ -45,8 +45,8 @@ test('a re-compressed, resized copy is within the threshold; a different picture
   const other = await hashImage(await picture(170));
   assert.ok(original && copy && other);
   assert.notEqual(original.sha256, copy.sha256);
-  assert.ok(hamming(original.dhash, copy.dhash) <= 6, `copy distance ${hamming(original.dhash, copy.dhash)}`);
-  assert.ok(hamming(original.dhash, other.dhash) > 6, `other distance ${hamming(original.dhash, other.dhash)}`);
+  assert.ok(hamming(original.dhash, copy.dhash) <= 4, `copy distance ${hamming(original.dhash, copy.dhash)}`);
+  assert.ok(hamming(original.dhash, other.dhash) > 4, `other distance ${hamming(original.dhash, other.dhash)}`);
 });
 
 test('tiny and unreadable images are skipped', async () => {

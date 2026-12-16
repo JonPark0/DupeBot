@@ -108,7 +108,7 @@ export const config = {
     emoji: optional('DEFAULT_EMOJI', '🔁'),
     semanticEmoji: optional('DEFAULT_SEMANTIC_EMOJI', '🤔'),
     mode: mode('DEFAULT_MODE', 'forward'),
-    hammingThreshold: number('DEFAULT_HAMMING_THRESHOLD', 6),
+    hammingThreshold: number('DEFAULT_HAMMING_THRESHOLD', 4),
     sameAuthorMinutes: number('DEFAULT_SAME_AUTHOR_MINUTES', 10),
   },
 

@@ -27,6 +27,8 @@ export interface MessageRef {
 export interface IndexedHit extends MessageRef {
   kind: FingerprintKind;
   key: string;
+  /** dHash distance to the picture looked up (findSimilarImage only) */
+  distance?: number;
 }
 
 export interface SemanticCandidate extends MessageRef {

@@ -14,7 +14,7 @@ import type { LinkItem, MessageLike } from './detect/collect.ts';
 import { channelWatched, type Detector } from './dupe/detector.ts';
 import { classifySource, type Source } from './dupe/relay.ts';
 import { respondToDuplicate } from './dupe/respond.ts';
-import { findSemanticMatch, type SemanticOptions } from './dupe/semantic.ts';
+import { describeOutcome, findSemanticMatch, type SemanticOptions } from './dupe/semantic.ts';
 import { logger } from './logger.ts';
 import type { SemanticJudge } from './semantic/judge.ts';
 import { BoundedQueue } from './semantic/queue.ts';
@@ -191,7 +191,8 @@ export class Bot {
           );
           if (outcome === 'stale') continue; // original was deleted; it's gone from the index now, try the next one
           this.markResponded(message.id);
-          logger.info(`[dupe] ${message.id} repeats ${match.hit.messageId} (${match.reason})`);
+          const distance = match.hit.distance === undefined ? '' : `, distance ${match.hit.distance}`;
+          logger.info(`[dupe] ${message.id} repeats ${match.hit.messageId} (${match.reason}${distance})`);
           return;
         }
       }
@@ -209,7 +210,11 @@ export class Bot {
   async runSemantic(job: SemanticJob): Promise<void> {
     if (this.responded.has(job.ref.messageId)) return;
     const settings = await this.store.getSettings(job.ref.guildId);
-    const match = await findSemanticMatch(this.store, this.judge, job.ref, job.link, settings, this.semantic);
+    const match = await findSemanticMatch(this.store, this.judge, job.ref, job.link, settings, this.semantic, (outcome) => {
+      const line = describeOutcome(job.ref.messageId, outcome, this.semantic.minConfidence);
+      if (outcome.result === 'skipped') logger.debug(line);
+      else logger.info(line);
+    });
     if (!match || this.responded.has(job.ref.messageId)) return;
 
     let message: Message;
@@ -232,12 +237,8 @@ export class Bot {
       settings,
       this.viewerOf(message, source),
     );
-    if (outcome === 'done') {
-      this.markResponded(message.id);
-      logger.info(
-        `[semantic] ${message.id} looks like ${match.candidate.messageId} (confidence ${match.confidence.toFixed(2)})`,
-      );
-    }
+    if (outcome === 'done') this.markResponded(message.id);
+    else logger.info(`[semantic] ${message.id}: not answered (${outcome})`);
   }
 
   async onMessageDelete(message: Message | PartialMessage): Promise<void> {

@@ -68,6 +68,29 @@ export function hamming(a: bigint, b: bigint): number {
   return count;
 }
 
+/** Number of 1 bits in a 64-bit hash. */
+export function bitCount(hash: bigint): number {
+  return hamming(hash, 0n);
+}
+
+/**
+ * A picture with large flat areas (a dark screenshot, a mostly white meme) has a lopsided dHash:
+ * almost every pixel is "not brighter than its neighbour". Unrelated pictures like that land a few
+ * bits apart, so they only match when nearly identical.
+ */
+export const LOW_DETAIL_MIN_BITS = 16;
+export const LOW_DETAIL_MAX_DISTANCE = 2;
+
+export function isLowDetail(dhash: bigint): boolean {
+  const ones = bitCount(dhash);
+  return ones < LOW_DETAIL_MIN_BITS || ones > 64 - LOW_DETAIL_MIN_BITS;
+}
+
+/** The dHash distance to use for this picture: the server's threshold, tightened for low-detail pictures. */
+export function similarityThreshold(dhash: bigint, threshold: number): number {
+  return isLowDetail(dhash) ? Math.min(threshold, LOW_DETAIL_MAX_DISTANCE) : threshold;
+}
+
 /** Postgres stores the hash in a signed BIGINT column. */
 export function toSigned64(value: bigint): bigint {
   return BigInt.asIntN(64, value);
