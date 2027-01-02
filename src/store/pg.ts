@@ -135,23 +135,28 @@ export class PgStore implements Store {
 
   async updateSettings(guildId: string, patch: Partial<GuildSettings>): Promise<GuildSettings> {
     const next = { ...(await this.getSettings(guildId)), ...patch };
+    // Settings that fall back to a configured default are stored only once someone sets them (NULL = the
+    // default), so a changed default reaches guilds that never touched that setting.
     await this.pool.query(
-      `INSERT INTO guild_settings (guild_id, emoji, semantic_emoji, mode, hamming_threshold, same_author_minutes,
+      `INSERT INTO guild_settings AS current (guild_id, emoji, semantic_emoji, mode, hamming_threshold, same_author_minutes,
                                    semantic_enabled, include_channels, exclude_channels, relay_bots, sticker_id, sticker_react, updated_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
        ON CONFLICT (guild_id) DO UPDATE SET
-         emoji = EXCLUDED.emoji, semantic_emoji = EXCLUDED.semantic_emoji, mode = EXCLUDED.mode,
-         hamming_threshold = EXCLUDED.hamming_threshold, same_author_minutes = EXCLUDED.same_author_minutes,
+         emoji = COALESCE(EXCLUDED.emoji, current.emoji),
+         semantic_emoji = COALESCE(EXCLUDED.semantic_emoji, current.semantic_emoji),
+         mode = COALESCE(EXCLUDED.mode, current.mode),
+         hamming_threshold = COALESCE(EXCLUDED.hamming_threshold, current.hamming_threshold),
+         same_author_minutes = COALESCE(EXCLUDED.same_author_minutes, current.same_author_minutes),
          semantic_enabled = EXCLUDED.semantic_enabled, include_channels = EXCLUDED.include_channels,
          exclude_channels = EXCLUDED.exclude_channels, relay_bots = EXCLUDED.relay_bots,
          sticker_id = EXCLUDED.sticker_id, sticker_react = EXCLUDED.sticker_react, updated_at = now()`,
       [
         guildId,
-        next.emoji,
-        next.semanticEmoji,
-        next.mode,
-        next.hammingThreshold,
-        next.sameAuthorMinutes,
+        patch.emoji ?? null,
+        patch.semanticEmoji ?? null,
+        patch.mode ?? null,
+        patch.hammingThreshold ?? null,
+        patch.sameAuthorMinutes ?? null,
         next.semanticEnabled,
         next.includeChannels,
         next.excludeChannels,
