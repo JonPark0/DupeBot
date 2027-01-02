@@ -13,7 +13,7 @@ import { NOT_DUPLICATE } from './commands/definitions.ts';
 import type { LinkItem, MessageLike } from './detect/collect.ts';
 import { channelWatched, type Detector } from './dupe/detector.ts';
 import { classifySource, type Source } from './dupe/relay.ts';
-import { respondToDuplicate } from './dupe/respond.ts';
+import { respondToDuplicate, type RespondOutcome } from './dupe/respond.ts';
 import { describeOutcome, findSemanticMatch, type SemanticOptions } from './dupe/semantic.ts';
 import { logger } from './logger.ts';
 import type { SemanticJudge } from './semantic/judge.ts';
@@ -128,6 +128,27 @@ export class Bot {
     }
   }
 
+  /**
+   * Run `answer` unless the message is already answered or being answered (an edit, a late embed and the
+   * semantic check can all arrive meanwhile). Null = someone else has it. Released when `keep` says so.
+   */
+  async claim(
+    messageId: string,
+    answer: () => Promise<RespondOutcome>,
+    keep: (outcome: RespondOutcome) => boolean,
+  ): Promise<RespondOutcome | null> {
+    if (this.responded.has(messageId)) return null;
+    this.markResponded(messageId);
+    let kept = false;
+    try {
+      const outcome = await answer();
+      kept = keep(outcome);
+      return outcome;
+    } finally {
+      if (!kept) this.responded.delete(messageId);
+    }
+  }
+
   async watched(message: Message<true>): Promise<{ settings: GuildSettings; source: Exclude<Source, { kind: 'ignored' }> } | null> {
     if (message.system) return null;
     const settings = await this.store.getSettings(message.guildId);
@@ -180,17 +201,14 @@ export class Bot {
         for (let attempt = 0; attempt < STALE_RETRIES; attempt++) {
           const match = await this.detector.findMatch(ref, fresh, settings);
           if (!match) break;
-          const outcome = await respondToDuplicate(
-            this.client,
-            this.store,
-            message,
-            match.hit,
-            'exact',
-            settings,
-            this.viewerOf(message, source),
+          const post = message;
+          const outcome = await this.claim(
+            post.id,
+            () => respondToDuplicate(this.client, this.store, post, match.hit, 'exact', settings, this.viewerOf(post, source)),
+            (result) => result !== 'stale',
           );
+          if (outcome === null) return;
           if (outcome === 'stale') continue; // original was deleted; it's gone from the index now, try the next one
-          this.markResponded(message.id);
           const distance = match.hit.distance === undefined ? '' : `, distance ${match.hit.distance}`;
           logger.info(`[dupe] ${message.id} repeats ${match.hit.messageId} (${match.reason}${distance})`);
           return;
@@ -228,24 +246,21 @@ export class Bot {
     if (!message.inGuild()) return;
     const source = sourceOf(message, settings.relayBots);
     if (source.kind === 'ignored') return;
-    const outcome = await respondToDuplicate(
-      this.client,
-      this.store,
-      message,
-      match.candidate,
-      'semantic',
-      settings,
-      this.viewerOf(message, source),
+    const post = message;
+    const outcome = await this.claim(
+      post.id,
+      () => respondToDuplicate(this.client, this.store, post, match.candidate, 'semantic', settings, this.viewerOf(post, source)),
+      (result) => result === 'done',
     );
-    if (outcome === 'done') this.markResponded(message.id);
-    else logger.info(`[semantic] ${message.id}: not answered (${outcome})`);
+    if (outcome !== null && outcome !== 'done') logger.info(`[semantic] ${message.id}: not answered (${outcome})`);
   }
 
   async onMessageDelete(message: Message | PartialMessage): Promise<void> {
     try {
-      await this.store.removeMessage(message.id);
       // The repost is gone, so the original we forwarded or linked below it would dangle: remove it.
+      // Read first: removeMessage also deletes the response records.
       const responses = await this.store.responsesFor(message.id);
+      await this.store.removeMessage(message.id);
       for (const response of responses) {
         if (!response.botMessageId) continue;
         try {
@@ -255,7 +270,6 @@ export class Bot {
           /* already gone */
         }
       }
-      if (responses.length) await this.store.deleteResponses(message.id);
     } catch (err) {
       logger.warn(`[dupe] could not clean up deleted message ${message.id}: ${(err as Error).message}`);
     }
@@ -390,7 +404,12 @@ export class Bot {
     }
     const progress: BackfillProgress = { channelId: channel.id, scanned: 0, indexed: 0, oldest: null, startedAt: Date.now() };
     this.backfilling.set(interaction.guildId, progress);
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    } catch (err) {
+      this.backfilling.delete(interaction.guildId);
+      throw err;
+    }
 
     // The reply can only be edited for 15 minutes; a long backfill keeps going and reports in the log and /status.
     const update = async (text: string) => {
@@ -401,11 +420,11 @@ export class Bot {
       }
     };
     const cutoff = this.retentionDays > 0 ? Date.now() - this.retentionDays * 86_400_000 : 0;
-    const settings = await this.store.getSettings(interaction.guildId);
     let reachedCutoff = false;
     let before: string | undefined;
     logger.info(`[backfill] #${channel.name} started (up to ${limit} messages)`);
     try {
+      const settings = await this.store.getSettings(interaction.guildId);
       while (progress.scanned < limit && !reachedCutoff) {
         const batch = await channel.messages.fetch({ limit: Math.min(100, limit - progress.scanned), before });
         if (batch.size === 0) break;

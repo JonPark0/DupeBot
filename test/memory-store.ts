@@ -64,6 +64,7 @@ export class MemoryStore implements Store {
   }
   async removeMessage(messageId: string) {
     this.rows = this.rows.filter((r) => r.messageId !== messageId);
+    this.responses.delete(messageId);
   }
   oldest(rows: Row[]): IndexedHit | null {
     const row = rows.sort((a, b) => a.postedAt.getTime() - b.postedAt.getTime())[0];
